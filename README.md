@@ -305,11 +305,11 @@ An agent that hits the build error finds that fix on the first try, and the
 guard stays green while protecting nothing. On lines the change adds, the gate
 reports:
 
-- a `CHECK` comment with fewer than two meaningful words once the marker and
-  filler (`safe`, `ok`, `this is`, `no check needed`) are removed; one that
-  admits it exists for the linter or defers the check (`TODO`); one that says
-  the account is not written on a field marked `mut`; one sentence pasted onto
-  three or more differently named fields;
+- a `CHECK` comment with no meaningful word once the marker and filler (`safe`,
+  `ok`, `this is`, `no check needed`) are removed, on a field nothing else in
+  the struct validates; one that admits it exists for the linter or defers the
+  check (`TODO`); one that says the account is not written on a field marked
+  `mut`;
 - `--skip-lint`, or `--no-idl` on `anchor build` or `anchor test` (the lint only
   runs while the IDL is generated), added to a script, workflow, Makefile,
   `package.json` or `Anchor.toml`, and `skip-lint = true` under `[features]`;
@@ -321,6 +321,15 @@ reports:
 #[account(seeds = [b"vault", user.key().as_ref()], bump)]
 pub vault: UncheckedAccount<'info>,
 ```
+
+A terse comment is not reported when the struct validates the account where a
+reviewer can see it: a `seeds`, `address`, `owner`, `constraint`, `zero` or
+`signer` constraint on the field, or an owner-checked sibling that binds it with
+`has_one` or uses its key in a constraint (seeds of an account this instruction
+creates do not count, because any key derives a fresh address). The linter and
+`mut` findings apply regardless. Setting `duplicateThreshold` also reports one
+sentence pasted onto that many fields; it is off by default because shared
+justifications are common and usually correct.
 
 Field matching mirrors Anchor's own: `#[derive(Accounts)]` structs, `AccountInfo`
 or a bare `UncheckedAccount`, with or without a lifetime. A comment on a field
@@ -521,10 +530,10 @@ character). Anything else is literal.
 | `EPHEMERAL_LIFECYCLE` | `paths` | migration directories |
 | | `retentionKeyword` | `"Retention"` |
 | | `cleanupKeyword` | `"Cleanup"` |
-| `ANCHOR_GUARD_SILENCED` | `minMeaningfulWords` | `2` |
+| `ANCHOR_GUARD_SILENCED` | `minMeaningfulWords` | `1` |
 | | `fillerWords` | articles, pronouns and words that restate the guard (`safe`, `ok`, `checked`) |
 | | `boilerplatePatterns` | deferral markers and "required by Anchor" phrasing (regular expressions) |
-| | `duplicateThreshold` | `3` (`0` disables) |
+| | `duplicateThreshold` | `0` (off; `3` reports a sentence pasted onto three fields) |
 | | `mutContradiction` | `true` |
 | | `buildFiles` | scripts, workflows, Makefiles, `package.json`, `Anchor.toml`, Dockerfiles |
 | | `solanaCrates` | `anchor-lang`, `anchor-lang-v2`, `solana-program`, `pinocchio`, `solana-program-entrypoint`, `solana-account-info` |

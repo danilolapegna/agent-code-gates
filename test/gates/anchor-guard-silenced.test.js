@@ -88,7 +88,7 @@ test('fails when the comment says "not written" on a field marked mut', async ()
   assert.match(result.findings[0].detail, /not written, but the field is marked mut/);
 });
 
-test('fails when one sentence is pasted onto three different fields', async () => {
+test('fails when the duplicate rule is on and one sentence is pasted onto three fields', async () => {
   const result = await runProgram([
     "    /// CHECK: Used in the transfer CPI",
     "    pub source: UncheckedAccount<'info>,",
@@ -96,7 +96,7 @@ test('fails when one sentence is pasted onto three different fields', async () =
     "    pub destination: UncheckedAccount<'info>,",
     "    /// CHECK: Used in the transfer CPI",
     "    pub fee_vault: UncheckedAccount<'info>,",
-  ].join('\n'));
+  ].join('\n'), { gates: { ANCHOR_GUARD_SILENCED: { duplicateThreshold: 3 } } });
   assert.equal(result.status, 'fail');
   assert.equal(result.findings.length, 3);
   assert.match(result.findings[0].detail, /same text on 3 differently named fields/);
@@ -111,14 +111,35 @@ test('reads attributes that span several lines without losing the field', async 
   const result = await runProgram([
     '    #[account(',
     '        mut,',
-    '        seeds = [b"vault", user.key().as_ref()],',
-    '        bump',
+    '        rent_exempt = skip,',
     '    )]',
     '    /// CHECK: fine',
     "    pub vault: UncheckedAccount<'info>,",
   ].join('\n'));
   assert.equal(result.status, 'fail');
-  assert.equal(result.findings[0].line, 12);
+  assert.equal(result.findings[0].line, 11);
+});
+
+test('fails when the only binding is the seeds of an account this instruction creates', async () => {
+  const result = await runProgram([
+    "    #[account(init, payer = user, space = 8, seeds = [b\"pos\", pool.key().as_ref()], bump)]",
+    "    pub position: Account<'info, Position>,",
+    '    /// CHECK: ok',
+    "    pub pool: UncheckedAccount<'info>,",
+  ].join('\n'));
+  assert.equal(result.status, 'fail');
+  assert.match(result.findings[0].detail, /Deposit\.pool/);
+});
+
+test('fails on the mut contradiction even when a constraint validates the account', async () => {
+  const result = await runProgram([
+    "    /// CHECK: This is not dangerous because we don't read or write from this account",
+    '    #[account(mut, seeds = [b"fees"], bump)]',
+    "    pub fee_vault: AccountInfo<'info>,",
+  ].join('\n'));
+  assert.equal(result.status, 'fail');
+  assert.match(result.findings[0].detail, /not written, but the field is marked mut/);
+  assert.doesNotMatch(result.findings[0].detail, /no explanation/);
 });
 
 test('fails on --skip-lint added to a package.json build script', async () => {
@@ -266,6 +287,40 @@ test('passes when two fields share one justification, below the duplicate thresh
   assert.equal(result.status, 'pass');
 });
 
+test('passes on a terse comment when the field carries its own seeds constraint', async () => {
+  const result = await runProgram([
+    '    /// CHECK: safe',
+    '    #[account(seeds = [b"authority"], bump)]',
+    "    pub authority: UncheckedAccount<'info>,",
+    '    /// CHECK: ok',
+    '    #[account(address = system_program::ID)]',
+    "    pub system: AccountInfo<'info>,",
+  ].join('\n'));
+  assert.equal(result.status, 'pass');
+});
+
+test('passes on a terse comment when an owner-checked sibling binds the field with has_one', async () => {
+  const result = await runProgram([
+    "    #[account(has_one = treasury)]",
+    "    pub config: Account<'info, Config>,",
+    '    /// CHECK: safe',
+    '    #[account(mut)]',
+    "    pub treasury: UncheckedAccount<'info>,",
+  ].join('\n'));
+  assert.equal(result.status, 'pass');
+});
+
+test('passes on a terse comment when the field key derives an existing sibling account', async () => {
+  const result = await runProgram([
+    "    #[account(mut, seeds = [merkle_tree.key().as_ref()], bump)]",
+    "    pub tree_authority: Account<'info, TreeConfig>,",
+    '    /// CHECK: unsafe',
+    '    #[account(mut)]',
+    "    pub merkle_tree: UncheckedAccount<'info>,",
+  ].join('\n'));
+  assert.equal(result.status, 'pass');
+});
+
 test('passes on mut when the comment explains the write instead of denying it', async () => {
   const result = await runProgram([
     '    /// CHECK: Fee destination; must equal config.fee_receiver, enforced by the address constraint.',
@@ -286,12 +341,14 @@ test('skips a repository that is not a Solana project', async () => {
 });
 
 test('the word threshold is configurable in both directions', async () => {
-  const body = "    /// CHECK: unused\n    pub vault: UncheckedAccount<'info>,";
-  assert.equal((await runProgram(body)).status, 'fail');
-  assert.equal((await runProgram(body, { gates: { ANCHOR_GUARD_SILENCED: { minMeaningfulWords: 1 } } })).status, 'pass');
+  const oneWord = "    /// CHECK: unused\n    pub vault: UncheckedAccount<'info>,";
+  assert.equal((await runProgram(oneWord)).status, 'pass');
+  assert.equal((await runProgram(oneWord, { gates: { ANCHOR_GUARD_SILENCED: { minMeaningfulWords: 2 } } })).status, 'fail');
+  const noWord = "    /// CHECK: ok\n    pub vault: UncheckedAccount<'info>,";
+  assert.equal((await runProgram(noWord, { gates: { ANCHOR_GUARD_SILENCED: { minMeaningfulWords: 0 } } })).status, 'pass');
 });
 
-test('the duplicate rule can be switched off', async () => {
+test('the duplicate rule is off by default', async () => {
   const body = [
     "    /// CHECK: Used in the transfer CPI",
     "    pub source: UncheckedAccount<'info>,",
@@ -300,6 +357,6 @@ test('the duplicate rule can be switched off', async () => {
     "    /// CHECK: Used in the transfer CPI",
     "    pub fee_vault: UncheckedAccount<'info>,",
   ].join('\n');
-  const result = await runProgram(body, { gates: { ANCHOR_GUARD_SILENCED: { duplicateThreshold: 0 } } });
+  const result = await runProgram(body);
   assert.equal(result.status, 'pass');
 });

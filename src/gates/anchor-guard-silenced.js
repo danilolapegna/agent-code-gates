@@ -59,6 +59,12 @@ const DERIVE_ACCOUNTS = /#\s*\[\s*derive\s*\(([^\]]*)\)\s*\]/g;
 /** The single-attribute form of a doc comment. */
 const DOC_ATTRIBUTE = /^#\s*\[\s*doc\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]/;
 
+/** Constraints on a field that validate the account it holds. */
+const VALIDATING_CONSTRAINT = /(?:^|[\s(,])(?:seeds|address|owner|constraint)\s*=|(?:^|[\s(,])(?:zero|signer)\s*(?:[,)@]|$)/m;
+
+/** An account this instruction creates; keys in its seeds bind nothing. */
+const INITIALISES = /(?:^|[\s(,])init(?:_if_needed)?\s*(?:[,)]|$)/m;
+
 /** A `mut` constraint inside an `#[account(...)]` attribute. */
 const MUT_CONSTRAINT = /(?:^|[\s(,])mut\s*(?:[,)@]|$)/m;
 
@@ -96,7 +102,7 @@ export default {
       'solana-program-entrypoint', 'solana-account-info',
     ],
     /** Meaningful words a CHECK comment needs once the marker and filler are gone. */
-    minMeaningfulWords: 2,
+    minMeaningfulWords: 1,
     /** Words that restate the guard or carry no justification on their own. */
     fillerWords: [
       'a', 'an', 'the', 'this', 'that', 'these', 'those', 'it', 'its', 'is', 'are', 'was', 'were',
@@ -122,7 +128,7 @@ export default {
       '\\b(?:will|to)\\s+be\\s+(?:checked|validated|verified)\\s+later\\b',
     ],
     /** Identical CHECK text on this many differently named fields reads as pasted. 0 disables. */
-    duplicateThreshold: 3,
+    duplicateThreshold: 0,
     /** Report a CHECK comment that says "not written" on a field marked `mut`. */
     mutContradiction: true,
     /** Files where an added `--skip-lint` or `--no-idl` counts as a build command. */
@@ -279,7 +285,7 @@ function isSolanaProject(ctx, options) {
  *
  * @param {string[]} lines File content.
  * @returns {Array<{struct: string, name: string, type: string, line: number,
- *   docs: Array<{line: number, text: string}>, attributes: string}>} Fields.
+ *   docs: Array<{line: number, text: string}>, attributes: string, validated: boolean}>} Fields.
  */
 export function uncheckedFields(lines) {
   const fields = [];
@@ -297,7 +303,8 @@ export function uncheckedFields(lines) {
 
     const body = structBody(lines, start + 1);
     for (const field of body.fields) {
-      if (isUncheckedType(field.type)) fields.push({ struct: header[1], ...field });
+      if (!isUncheckedType(field.type)) continue;
+      fields.push({ struct: header[1], ...field, validated: isValidated(field, body.fields) });
     }
     index = body.end;
   }
@@ -423,6 +430,35 @@ function isUncheckedType(type) {
 }
 
 /**
+ * Whether the struct itself validates an unchecked field, so that the type
+ * system's missing check is replaced by a constraint a reader can see.
+ *
+ * Two shapes count. A constraint on the field: `seeds`, `address`, `owner`,
+ * `constraint`, `zero` or `signer`. Or a binding from an owner-checked sibling
+ * that is not being created in this instruction: `has_one = field`, or the
+ * field's key used inside the sibling's constraints, as in `seeds =
+ * [merkle_tree.key().as_ref()]` on an `Account<TreeConfig>`. A key used in the
+ * seeds of an account this instruction initialises binds nothing, because any
+ * key derives a fresh address.
+ *
+ * @param {object} field The unchecked field.
+ * @param {object[]} siblings Every field of the struct.
+ * @returns {boolean} True when the struct validates the account.
+ */
+function isValidated(field, siblings) {
+  if (VALIDATING_CONSTRAINT.test(accountAttribute(field.attributes))) return true;
+  const name = field.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const binding = new RegExp(
+    `has_one\\s*=\\s*${name}\\b|\\b${name}\\s*\\.\\s*(?:key\\s*\\(\\s*\\)|to_account_info\\s*\\(\\s*\\)\\s*\\.\\s*key)|\\*\\s*${name}\\s*\\.\\s*key\\b`,
+  );
+  return siblings.some((sibling) => {
+    if (sibling === field || isUncheckedType(sibling.type)) return false;
+    const attribute = accountAttribute(sibling.attributes);
+    return !INITIALISES.test(attribute) && binding.test(attribute);
+  });
+}
+
+/**
  * Judge the CHECK comments this change added, all together, because the
  * duplicate rule needs to see every one of them at once.
  *
@@ -451,7 +487,8 @@ function judgeCheckComments(comments, options) {
 
     const pattern = boilerplate.find((candidate) => candidate.test(comment.text));
     if (pattern) reasons.push('written for the linter or deferring the check');
-    if (words.length < options.minMeaningfulWords) {
+    const validated = comment.field.validated;
+    if (!validated && words.length < options.minMeaningfulWords) {
       reasons.push(words.length === 0
         ? 'no explanation after the marker'
         : `${words.length} meaningful word(s) after the marker`);
@@ -461,7 +498,7 @@ function judgeCheckComments(comments, options) {
       reasons.push('says the account is not written, but the field is marked mut');
     }
     const sharing = byText.get(comment.key).size;
-    if (options.duplicateThreshold > 0 && sharing >= options.duplicateThreshold) {
+    if (!validated && options.duplicateThreshold > 0 && sharing >= options.duplicateThreshold) {
       reasons.push(`same text on ${sharing} differently named fields in this change`);
     }
     if (reasons.length === 0) continue;

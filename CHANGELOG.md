@@ -15,8 +15,9 @@ without a major bump: the `--json` output shape, and the gate contract
 
 - `ANCHOR_GUARD_SILENCED`, for Solana projects: a `CHECK` comment on an
   `AccountInfo` or `UncheckedAccount` field that satisfies Anchor's substring
-  test but explains nothing, and `--skip-lint`, `--no-idl`, `skip-lint = true`
-  or `overflow-checks = false` added to a build.
+  test but explains nothing on an account the struct does not otherwise
+  validate, and `--skip-lint`, `--no-idl`, `skip-lint = true` or
+  `overflow-checks = false` added to a build.
 
 ## [0.1.0] - 2026-02-14
 
