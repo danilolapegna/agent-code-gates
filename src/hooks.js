@@ -7,7 +7,7 @@
  * At `pre-commit` time the commit message does not exist yet. Git has staged
  * the tree but has not written the message anywhere a hook can read it, and
  * `.git/COMMIT_EDITMSG` still holds the *previous* commit's text. Five of the
- * twelve gates read the message: the release claim, the plan statuses, the
+ * thirteen gates read the message: the release claim, the plan statuses, the
  * size justification, the evidence block, and the escape hatch itself. Running
  * them at `pre-commit` means judging the wrong text while appearing to work,
  * which is the exact failure mode this tool exists to prevent.

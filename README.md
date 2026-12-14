@@ -91,7 +91,7 @@ At `pre-commit` time the commit message does not exist yet. Git has staged the
 tree, but the message has not been written anywhere a hook can read it, and
 `.git/COMMIT_EDITMSG` still contains the *previous* commit's text.
 
-Five of the twelve gates read the message: the release claim, the plan statuses,
+Five of the thirteen gates read the message: the release claim, the plan statuses,
 the size justification, the evidence block, and the escape hatch itself. Running
 them at `pre-commit` means judging the wrong text while appearing to work, which
 is the exact class of failure this tool exists to prevent. At `commit-msg` time
@@ -115,6 +115,7 @@ The hook is installed at `$(git rev-parse --git-dir)/hooks/commit-msg`, or into
 | `TEST_FOR_NEW_LOGIC` | New file with branching logic that no test exercises | warning |
 | `DROP_IMPACT` | Deleted file or exported symbol that surviving code still references | error |
 | `EPHEMERAL_LIFECYCLE` | New table with an expiry column, no index, no cleanup, no retention policy | error |
+| `ANCHOR_GUARD_SILENCED` | Solana: a `CHECK` comment that explains nothing, or `--skip-lint`, `--no-idl`, `skip-lint = true`, `overflow-checks = false` added | error |
 | `SMOKE_EVIDENCE` | User-facing change with no record of the feature being exercised | warning |
 | `DELIVERED_LOCK` | Release claim with no observation behind it | error |
 | `PROJECT_TESTS` | The project's own suite, with environment-shaped excuses rejected | error |
@@ -290,6 +291,48 @@ Plain SQL, no vendor extensions assumed. Scheduling primitives differ between
 databases, so a comment declaring where cleanup runs counts, as long as it says
 where. Migrations that only alter an existing table are ignored: their lifecycle
 was decided elsewhere.
+
+### `ANCHOR_GUARD_SILENCED`
+
+Anchor will not build a program whose accounts struct has an `AccountInfo` or
+`UncheckedAccount` field without a doc comment containing `CHECK`. The comment
+is the point: an account the type system does not validate needs a sentence
+saying why that is safe, and a missing owner or signer check on exactly such an
+account is a classic way for a Solana program to lose funds.
+
+The build tests for the substring and nothing else, so `/// CHECK: ok` passes.
+An agent that hits the build error finds that fix on the first try, and the
+guard stays green while protecting nothing. On lines the change adds, the gate
+reports:
+
+- a `CHECK` comment with fewer than two meaningful words once the marker and
+  filler (`safe`, `ok`, `this is`, `no check needed`) are removed; one that
+  admits it exists for the linter or defers the check (`TODO`); one that says
+  the account is not written on a field marked `mut`; one sentence pasted onto
+  three or more differently named fields;
+- `--skip-lint`, or `--no-idl` on `anchor build` or `anchor test` (the lint only
+  runs while the IDL is generated), added to a script, workflow, Makefile,
+  `package.json` or `Anchor.toml`, and `skip-lint = true` under `[features]`;
+- `overflow-checks = false` in a Cargo profile that takes effect. Anchor only
+  checks that the key exists, so `false` passes its check.
+
+```rust
+/// CHECK: PDA validated by the seeds and bump constraints; holds lamports only.
+#[account(seeds = [b"vault", user.key().as_ref()], bump)]
+pub vault: UncheckedAccount<'info>,
+```
+
+Field matching mirrors Anchor's own: `#[derive(Accounts)]` structs, `AccountInfo`
+or a bare `UncheckedAccount`, with or without a lifetime. A comment on a field
+Anchor never checks silences nothing and is not reported. The gate runs only in
+a Solana project: `Anchor.toml` tracked, or a manifest depending on
+`anchor-lang`, `solana-program`, `pinocchio`, `solana-program-entrypoint` or
+`solana-account-info`.
+
+**What it cannot do:** tell whether an explanation that reads well is true.
+"Validated by the seeds constraint" on an account with no seeds constraint
+passes. The gate removes the zero-effort way of satisfying the guard; it is not
+an audit. A reviewed exception is marked with `anchor-guard-ack:`.
 
 ### `SMOKE_EVIDENCE`
 
@@ -478,6 +521,15 @@ character). Anything else is literal.
 | `EPHEMERAL_LIFECYCLE` | `paths` | migration directories |
 | | `retentionKeyword` | `"Retention"` |
 | | `cleanupKeyword` | `"Cleanup"` |
+| `ANCHOR_GUARD_SILENCED` | `minMeaningfulWords` | `2` |
+| | `fillerWords` | articles, pronouns and words that restate the guard (`safe`, `ok`, `checked`) |
+| | `boilerplatePatterns` | deferral markers and "required by Anchor" phrasing (regular expressions) |
+| | `duplicateThreshold` | `3` (`0` disables) |
+| | `mutContradiction` | `true` |
+| | `buildFiles` | scripts, workflows, Makefiles, `package.json`, `Anchor.toml`, Dockerfiles |
+| | `solanaCrates` | `anchor-lang`, `anchor-lang-v2`, `solana-program`, `pinocchio`, `solana-program-entrypoint`, `solana-account-info` |
+| | `annotation` | `"anchor-guard-ack"` |
+| | `exclude` | `[]` |
 | `SMOKE_EVIDENCE` | `paths` | common user-facing directories and component extensions |
 | | `heading` | `"Smoke evidence"` |
 | | `requireDeployedUrl` | `true` |

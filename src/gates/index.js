@@ -23,6 +23,7 @@ import planDeliverables from './plan-deliverables.js';
 import testForNewLogic from './test-for-new-logic.js';
 import dropImpact from './drop-impact.js';
 import ephemeralLifecycle from './ephemeral-lifecycle.js';
+import anchorGuardSilenced from './anchor-guard-silenced.js';
 import smokeEvidence from './smoke-evidence.js';
 import deliveredLock from './delivered-lock.js';
 import projectTests from './project-tests.js';
@@ -42,6 +43,7 @@ export const gateRegistry = Object.freeze([
   testForNewLogic,
   dropImpact,
   ephemeralLifecycle,
+  anchorGuardSilenced,
   smokeEvidence,
   deliveredLock,
   projectTests,

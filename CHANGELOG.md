@@ -9,6 +9,15 @@ Within a major version, two things are treated as public API and will not break
 without a major bump: the `--json` output shape, and the gate contract
 (`id`, `title`, `description`, `severity`, `defaults`, `appliesTo`, `run`).
 
+## [Unreleased]
+
+### Added
+
+- `ANCHOR_GUARD_SILENCED`, for Solana projects: a `CHECK` comment on an
+  `AccountInfo` or `UncheckedAccount` field that satisfies Anchor's substring
+  test but explains nothing, and `--skip-lint`, `--no-idl`, `skip-lint = true`
+  or `overflow-checks = false` added to a build.
+
 ## [0.1.0] - 2026-02-14
 
 First release.
