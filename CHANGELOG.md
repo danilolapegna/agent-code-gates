@@ -19,7 +19,7 @@ without a major bump: the `--json` output shape, and the gate contract
   validate, and `--skip-lint`, `--no-idl`, `skip-lint = true` or
   `overflow-checks = false` added to a build.
 
-## [0.1.0] - 2026-02-14
+## [0.1.0] - 2026-08-28
 
 First release.
 
