@@ -175,3 +175,21 @@ test('skip directives are parsed with their reasons', () => {
   assert.equal(directives[1].gate, 'COMMIT_SIZE');
   assert.match(directives[1].reason, /generated client/);
 });
+
+test('commit mode knows whether the judged commit is the one checked out', () => {
+  withRepo((repo) => {
+    repo.write('src/a.js', 'export const a = 1;\n');
+    const first = repo.commit('chore: first');
+    repo.write('src/a.js', 'export const a = 2;\n');
+    const second = repo.commit('chore: second');
+
+    const head = buildContext({ cwd: repo.root, mode: 'commit', ref: second, config: defaultConfig() });
+    assert.equal(head.judgedChangeIsCheckedOut, true);
+
+    const older = buildContext({ cwd: repo.root, mode: 'commit', ref: first, config: defaultConfig() });
+    assert.equal(older.judgedChangeIsCheckedOut, false);
+
+    const staged = buildContext({ cwd: repo.root, mode: 'staged', config: defaultConfig() });
+    assert.equal(staged.judgedChangeIsCheckedOut, true);
+  });
+});

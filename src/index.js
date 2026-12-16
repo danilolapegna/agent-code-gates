@@ -46,3 +46,10 @@ export {
   excerpt,
 } from './text.js';
 export { isCommentLine, isSourceFile, isTestFile, extensionOf, commentPrefixesFor } from './languages.js';
+export {
+  computeChangeFingerprint,
+  readFingerprintStamps,
+  bindingProblem,
+  isEvidencePath,
+  FINGERPRINT_FIELD,
+} from './fingerprint.js';

@@ -26,6 +26,7 @@
 
 import { readField, readSection, isLocalUrl, isPlaceholderValue, firstUrl } from '../text.js';
 import { matchesAnyGlob } from '../glob.js';
+import { describeUnboundEvidence } from '../fingerprint.js';
 
 /** Values that describe a render rather than a working feature. */
 const MOUNT_ONLY = /\b(?:renders?|rendered|mounts?|mounted|loads?|loaded|builds?|compiles?|no\s+(?:crash|errors?|warnings?)|works?|looks?\s+(?:good|fine|right)|ok|fine)\b/i;
@@ -82,7 +83,8 @@ export default {
     if (!block) {
       return {
         status: 'fail',
-        message: this.template(options, 'No "## ' + options.heading + '" block found in the commit message or the evidence directory.'),
+        message: this.template(options, 'No "## ' + options.heading + '" block found in the commit message or the evidence directory.')
+          + describeUnboundEvidence(ctx, options.heading),
         findings: touched.slice(0, 8),
       };
     }
@@ -166,7 +168,8 @@ export default {
   template(options, problem) {
     return (
       `${problem}\n`
-      + `Add this to the commit body (or to a file in your evidence directory):\n`
+      + `Add this to the commit body, or to a file in your evidence directory stamped with\n`
+      + `\`agent-code-gates --fingerprint\` after \`git add\`:\n`
       + `  ## ${options.heading}\n`
       + `  data: real\n`
       + `  success criteria: <the real content you confirmed, not "renders">\n`

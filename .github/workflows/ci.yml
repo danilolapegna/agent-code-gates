@@ -26,9 +26,12 @@ jobs:
   gates:
     runs-on: ubuntu-latest
     steps:
-      # The gates diff a commit against its parent, so a shallow clone will not do.
+      # Check out the commit being judged rather than a pull request's merge commit,
+      # so PROJECT_TESTS runs the suite on it. The gates diff a commit against its
+      # parent, so a shallow clone will not do.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -36,4 +39,4 @@ jobs:
           node-version: 20
 
       - name: Run the gates against the head commit
-        run: node bin/agent-code-gates.js --commit ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node bin/agent-code-gates.js --commit HEAD

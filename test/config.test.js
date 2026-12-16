@@ -111,3 +111,23 @@ test('a real file is loaded and merged', () => {
     repo.destroy();
   }
 });
+
+test('a test command can be configured, although its default is null', () => {
+  const config = resolveConfig({ gates: { PROJECT_TESTS: { command: 'python3 -m pytest -q' } } });
+  assert.equal(config.gates.PROJECT_TESTS.command, 'python3 -m pytest -q');
+  const unset = resolveConfig({ gates: { PROJECT_TESTS: { command: null } } });
+  assert.equal(unset.gates.PROJECT_TESTS.command, null);
+  assert.throws(
+    () => resolveConfig({ gates: { PROJECT_TESTS: { command: 42 } } }),
+    (error) => error instanceof ConfigError && /command must be a string or null/.test(error.message),
+  );
+});
+
+test('every configuration example in the README is accepted', () => {
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const blocks = [...readme.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1]);
+  assert.ok(blocks.length >= 2, 'expected the README to show at least two configuration examples');
+  for (const block of blocks) {
+    assert.doesNotThrow(() => resolveConfig(JSON.parse(block)), `README example rejected:\n${block}`);
+  }
+});

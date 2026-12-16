@@ -43,6 +43,9 @@ function addedLinesFrom(files, paths) {
  * @param {string[]} [spec.repoFiles] Tracked files; defaults to the keys of `files`.
  * @param {string} [spec.message] Commit message.
  * @param {Array<{text: string, source: string}>} [spec.evidence] Extra evidence documents.
+ * @param {Array<{text: string, source: string, reason: string}>} [spec.ignoredEvidence] Evidence files found but not bound.
+ * @param {string[]} [spec.allChangedPaths] Every changed path, before the ignore list.
+ * @param {boolean} [spec.judgedChangeIsCheckedOut] Whether the files on disk are the judged change; defaults to true.
  * @param {Record<string, object>} [spec.gates] Per-gate option overrides.
  * @param {object} [spec.stats] Explicit change statistics.
  * @returns {object} A context object shaped like the real one.
@@ -94,6 +97,10 @@ export function makeContext(spec = {}) {
     hasCommitMessage: message.trim() !== '',
 
     changedFiles,
+    allChangedPaths: spec.allChangedPaths ?? changedFiles.flatMap((file) => (
+      file.oldPath ? [file.oldPath, file.path] : [file.path]
+    )),
+    judgedChangeIsCheckedOut: spec.judgedChangeIsCheckedOut ?? true,
     diff: '',
     addedLines: spec.addedLines ?? addedLinesFrom(files, addedFrom),
     stats,
@@ -120,6 +127,9 @@ export function makeContext(spec = {}) {
     },
     evidenceDocuments() {
       return [{ text: message, source: 'commit message' }, ...(spec.evidence ?? [])];
+    },
+    ignoredEvidence() {
+      return spec.ignoredEvidence ?? [];
     },
   };
 }

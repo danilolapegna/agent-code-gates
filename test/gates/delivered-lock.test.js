@@ -147,3 +147,16 @@ test('fails when the honest downgrade names nobody', async () => {
   assert.equal(result.status, 'fail');
   assert.match(result.message, /owner/);
 });
+
+test('explains an observation file that belongs to another change', async () => {
+  const result = await runGate(gate, {
+    message: 'feat: order totals\n\nProduction-ready.\n\nRUNTIME-VERIFIED',
+    ignoredEvidence: [{
+      source: '.gates-evidence/totals.md',
+      reason: 'it has no "change-fingerprint:" line, so nothing ties it to this change',
+      text: '## Runtime observation\ndata: real\nobserved: the totals row reads 148.20\nurl: https://app.example.com/orders',
+    }],
+  });
+  assert.equal(result.status, 'fail');
+  assert.match(result.message, /\.gates-evidence\/totals\.md: it has no "change-fingerprint:" line/);
+});

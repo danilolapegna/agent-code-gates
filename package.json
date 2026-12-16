@@ -1,7 +1,7 @@
 {
   "name": "agent-code-gates",
-  "version": "0.1.0",
-  "description": "Mechanical git gates that block AI-written code from being declared done when it isn't. Zero dependencies, any stack.",
+  "version": "0.2.0",
+  "description": "Mechanical git gates that block AI-written code from being declared done without evidence. Zero dependencies; runs in any git repository with Node 18 or later.",
   "keywords": [
     "git-hooks",
     "commit-msg",
@@ -50,6 +50,6 @@
     "test": "node --test",
     "gates": "node bin/agent-code-gates.js",
     "selfcheck": "node bin/agent-code-gates.js --commit HEAD",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "node --test --experimental-test-coverage"
   }
 }

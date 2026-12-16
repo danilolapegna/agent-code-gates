@@ -31,6 +31,7 @@
  */
 
 import { readField, readSection, isLocalUrl, isPlaceholderValue, firstUrl } from '../text.js';
+import { describeUnboundEvidence } from '../fingerprint.js';
 
 /**
  * Phrases that assert a release rather than describing work.
@@ -151,7 +152,8 @@ export default {
         status: 'fail',
         message:
           `RUNTIME-VERIFIED is declared but there is no "## ${options.observationHeading}" block ` +
-          `in the commit message or the evidence directory. ${guidance}`,
+          `in the commit message or the evidence directory. ${guidance}` +
+          describeUnboundEvidence(ctx, options.observationHeading),
         findings: [claimFinding],
       };
     }
@@ -228,7 +230,8 @@ export default {
         `  ## ${options.handoffHeading}\n` +
         `  cannot-run: <why this environment cannot exercise it>\n` +
         `  owner: <who verifies>\n` +
-        `  to-verify: <the exact steps and the real value expected>`,
+        `  to-verify: <the exact steps and the real value expected>` +
+        (block ? '' : describeUnboundEvidence(ctx, options.handoffHeading)),
       findings: [],
     };
   },

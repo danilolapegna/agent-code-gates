@@ -205,6 +205,12 @@ function mergeGateOptions(target, gate, options) {
  * @returns {string|null} A problem message, or null when the value is usable.
  */
 function typeMismatch(label, expected, actual) {
+  // A null default means "not set". The option takes a string, or null to unset
+  // it again; `typeof null` is "object", so without this branch every string
+  // was rejected as the wrong type.
+  if (expected === null) {
+    return actual === null || typeof actual === 'string' ? null : `${label} must be a string or null`;
+  }
   if (Array.isArray(expected)) {
     if (!Array.isArray(actual)) return `${label} must be an array`;
     if (expected.length > 0 && typeof expected[0] === 'string' && !isStringArray(actual)) {

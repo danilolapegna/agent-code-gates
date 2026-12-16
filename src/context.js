@@ -24,6 +24,7 @@ import {
 import { effectiveIgnore } from './config.js';
 import { matchesAnyGlob } from './glob.js';
 import { isSourceFile, isTestFile } from './languages.js';
+import { bindingProblem, computeChangeFingerprint } from './fingerprint.js';
 
 /** Marker an author writes in a commit body to bypass exactly one gate. */
 export const SKIP_DIRECTIVE = 'agent-code-gates-skip';
@@ -134,6 +135,11 @@ export function buildContext({ cwd, mode = 'staged', ref = 'HEAD', messageFile =
 
   const addedLines = parseAddedLines(diff).filter((entry) => !isIgnored(entry.file));
 
+  /** Every path the change touches, before the ignore list is applied. */
+  const allChangedPaths = [...new Set(changes.flatMap((change) => (
+    change.oldPath ? [change.oldPath, change.path] : [change.path]
+  )))];
+
   const commitMessage = resolveCommitMessage({ root, mode, ref, messageFile });
   const [subject, ...bodyLines] = commitMessage.split('\n');
 
@@ -146,6 +152,11 @@ export function buildContext({ cwd, mode = 'staged', ref = 'HEAD', messageFile =
 
   /** Revision to read surviving file contents from. */
   const contentRev = mode === 'staged' ? '' : ref;
+  /**
+   * Whether the files on disk belong to the change being judged. A hook judges
+   * the working tree, so it always does; an audit of an older commit does not.
+   */
+  const judgedChangeIsCheckedOut = mode === 'staged' || sameCommit(root, ref, 'HEAD');
   /** Revision holding the state before this change. */
   const baseRev = mode === 'staged' ? 'HEAD' : `${ref}^`;
 
@@ -161,6 +172,8 @@ export function buildContext({ cwd, mode = 'staged', ref = 'HEAD', messageFile =
     hasCommitMessage: commitMessage.trim().length > 0,
 
     changedFiles,
+    allChangedPaths,
+    judgedChangeIsCheckedOut,
     diff,
     addedLines,
     stats,
@@ -277,49 +290,107 @@ export function buildContext({ cwd, mode = 'staged', ref = 'HEAD', messageFile =
     },
 
     /**
-     * Texts a gate may search for an evidence block: the commit message first,
-     * then any markdown file in the configured evidence directories.
+     * The fingerprint of the change being judged, computed once on first use.
      *
-     * Supporting both keeps short commit messages viable for teams that prefer
-     * them, without weakening what the evidence has to contain.
+     * @returns {{value: string, base: string|null, files: string[]}|null} The
+     *   fingerprint, or null when git could not describe the change.
+     */
+    changeFingerprint() {
+      if (this._fingerprint === undefined) {
+        try {
+          this._fingerprint = computeChangeFingerprint({
+            root,
+            mode,
+            ref,
+            evidenceDirs: config.evidenceDirs ?? [],
+          });
+        } catch {
+          this._fingerprint = null;
+        }
+      }
+      return this._fingerprint;
+    },
+
+    /**
+     * Texts a gate may search for an evidence block: the commit message first,
+     * then every markdown file in the configured evidence directories that is
+     * bound to this change.
+     *
+     * The commit message belongs to the change by construction. A file does
+     * not: it stays in the tree after the commit that introduced it, so a file
+     * counts only when it carries a `change-fingerprint:` line equal to the
+     * fingerprint of the change being judged. Files that are not bound are
+     * listed by `ignoredEvidence()`, so a gate can say why it did not use them.
      *
      * @returns {Array<{text: string, source: string}>} Searchable documents.
      */
     evidenceDocuments() {
       if (!this._evidence) {
         const documents = [{ text: commitMessage, source: 'commit message' }];
+        const ignored = [];
         for (const dir of config.evidenceDirs ?? []) {
           const absolute = path.join(root, dir);
           let entries = [];
           try {
-            entries = fs.readdirSync(absolute).filter((name) => name.endsWith('.md'));
+            entries = fs.readdirSync(absolute).filter((name) => name.endsWith('.md')).sort();
           } catch {
             continue;
           }
           for (const name of entries) {
+            const source = `${dir.replace(/\/+$/, '')}/${name}`;
+            let text;
             try {
-              documents.push({
-                text: fs.readFileSync(path.join(absolute, name), 'utf8'),
-                source: `${dir}/${name}`,
-              });
+              text = fs.readFileSync(path.join(absolute, name), 'utf8');
             } catch {
               // An unreadable evidence file is reported by the gate that needed
               // it, as missing evidence. Failing the whole run here would turn
               // a permissions problem into an unexplained crash.
+              continue;
             }
+            const fingerprint = this.changeFingerprint();
+            const problem = bindingProblem(text, fingerprint ? fingerprint.value : null);
+            if (problem) ignored.push({ source, reason: problem, text });
+            else documents.push({ text, source });
           }
         }
         this._evidence = documents;
+        this._ignoredEvidence = ignored;
       }
       return this._evidence;
+    },
+
+    /**
+     * Evidence files that were found but not used, with the reason.
+     *
+     * @returns {Array<{source: string, reason: string, text: string}>} Ignored files.
+     */
+    ignoredEvidence() {
+      this.evidenceDocuments();
+      return this._ignoredEvidence;
     },
 
     /** Internal caches; not part of the documented gate contract. */
     _repoFiles: null,
     _evidence: null,
+    _ignoredEvidence: null,
+    _fingerprint: undefined,
     _touchedPaths: null,
     _contentCache: new Map(),
   };
+}
+
+/**
+ * Whether two revisions name the same commit.
+ *
+ * @param {string} root Repository root.
+ * @param {string} a First revision.
+ * @param {string} b Second revision.
+ * @returns {boolean} True when both resolve, to the same commit.
+ */
+function sameCommit(root, a, b) {
+  const first = gitSafe(root, ['rev-parse', '--verify', '--quiet', `${a}^{commit}`]).trim();
+  const second = gitSafe(root, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]).trim();
+  return first !== '' && first === second;
 }
 
 /**

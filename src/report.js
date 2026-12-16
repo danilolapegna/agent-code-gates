@@ -121,7 +121,7 @@ function outcomeOf(result) {
  * @param {object} [options] Rendering options.
  * @param {boolean} [options.color=false] Whether to emit ANSI codes.
  * @param {number} [options.width] Terminal width.
- * @param {boolean} [options.verbose=false] Show messages for passing gates too.
+ * @param {boolean} [options.verbose=false] Print passing and skipped gates without greying them out.
  * @returns {string} Report text without a trailing newline.
  */
 export function renderHuman(run, { color = false, width = FALLBACK_WIDTH, verbose = false } = {}) {

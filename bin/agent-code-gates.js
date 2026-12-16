@@ -25,6 +25,7 @@ import { renderHuman, renderJson, renderList, exitCodeFor, shouldUseColor } from
 import { gateRegistry, findGate } from '../src/gates/index.js';
 import { installHook } from '../src/hooks.js';
 import { repoRoot } from '../src/git.js';
+import { computeChangeFingerprint, FINGERPRINT_FIELD } from '../src/fingerprint.js';
 
 /** Exit code for a problem with the invocation rather than with the code. */
 const EXIT_USAGE = 2;
@@ -48,8 +49,8 @@ function toolVersion() {
 const HELP = `
 agent-code-gates ${toolVersion()}
 
-  Mechanical gates that block AI-written code from being declared done
-  when it isn't. Run it from a commit-msg hook, or in CI against a commit.
+  Mechanical git gates that block AI-written code from being declared done
+  without evidence. Run it from a commit-msg hook, or in CI against a commit.
 
 Usage
   agent-code-gates [options]
@@ -67,9 +68,13 @@ Selecting which gates
 
 Output
   --json                   Machine-readable result on stdout
-  --verbose                Show messages for passing and skipped gates too
+  --verbose                Do not grey out passing and skipped gates
   --no-color               Disable ANSI colour (also honours NO_COLOR)
   --strict                 Treat warnings as blocking
+
+Evidence files
+  --fingerprint            Print the change-fingerprint line that binds an
+                           evidence file to the staged change (or to --commit)
 
 Setup
   --install-hooks          Write the commit-msg hook into this repository
@@ -106,6 +111,7 @@ function parseArgs(argv) {
     color: null,
     strict: false,
     list: false,
+    fingerprint: false,
     installHooks: false,
     init: false,
     force: false,
@@ -133,6 +139,7 @@ function parseArgs(argv) {
       case '--color': options.color = true; break;
       case '--strict': options.strict = true; break;
       case '--list': options.list = true; break;
+      case '--fingerprint': options.fingerprint = true; break;
       case '--install-hooks': options.installHooks = true; break;
       case '--init': options.init = true; break;
       case '--force': options.force = true; break;
@@ -187,6 +194,45 @@ function writeStarterConfig(root, force) {
 }
 
 /**
+ * Print the line that binds an evidence file to the change being judged.
+ *
+ * Stdout carries only that line, so `>> .gates-evidence/notes.md` appends it
+ * cleanly; what it binds goes to stderr, for the person running it.
+ *
+ * @param {string} root Repository root.
+ * @param {object} options Parsed options.
+ * @param {object} config Resolved configuration.
+ * @returns {number} Exit code.
+ */
+function printFingerprint(root, options, config) {
+  let fingerprint;
+  try {
+    fingerprint = computeChangeFingerprint({
+      root,
+      mode: options.mode,
+      ref: options.ref,
+      evidenceDirs: config.evidenceDirs ?? [],
+    });
+  } catch (error) {
+    process.stderr.write(`agent-code-gates: cannot fingerprint the change: ${error.message}\n`);
+    return EXIT_USAGE;
+  }
+  if (fingerprint.files.length === 0) {
+    process.stderr.write(
+      'agent-code-gates: nothing to bind. Stage the change the evidence describes (git add), '
+      + 'then run --fingerprint again.\n',
+    );
+    return EXIT_USAGE;
+  }
+  process.stdout.write(`${FINGERPRINT_FIELD}: ${fingerprint.value}\n`);
+  const shown = fingerprint.files.slice(0, 8).join(', ');
+  const more = fingerprint.files.length > 8 ? ', ...' : '';
+  const base = fingerprint.base ? fingerprint.base.slice(0, 12) : 'the empty tree';
+  process.stderr.write(`# binds ${fingerprint.files.length} changed file(s) on top of ${base}: ${shown}${more}\n`);
+  return 0;
+}
+
+/**
  * Run the command line.
  *
  * @returns {Promise<number>} Process exit code.
@@ -230,6 +276,10 @@ async function main() {
   if (options.list) {
     process.stdout.write(`${renderList(gateRegistry, { color, config })}\n`);
     return 0;
+  }
+
+  if (options.fingerprint) {
+    return printFingerprint(root, options, config);
   }
 
   if (options.init) {

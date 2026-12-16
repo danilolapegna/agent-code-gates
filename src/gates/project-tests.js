@@ -21,15 +21,17 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { matchesAnyGlob } from '../glob.js';
 
 /**
  * The environment the suite deserves: the caller's, minus git's hook handoff.
  *
  * When this gate runs from a pre-commit hook, git exports GIT_DIR, GIT_INDEX_FILE,
- * GIT_WORK_TREE and GIT_PREFIX. A suite that shells out to git — `git init` in a
- * fixture, a temp repo per case — then has every one of those calls silently
+ * GIT_WORK_TREE and GIT_PREFIX. A suite that shells out to git (`git init` in a
+ * fixture, a temp repo per case) then has every one of those calls silently
  * redirected at the repository being committed to, and fails for a reason that has
  * nothing to do with the change under test. The suite must start where a developer
  * starts it: from a terminal, with no repository already chosen for it.
@@ -49,6 +51,15 @@ const BOOT_FAILURE = /\b(?:Cannot find module|ERR_MODULE_NOT_FOUND|command not f
 /** npm's placeholder script, which is not a test command. */
 const NPM_PLACEHOLDER = /no test specified/i;
 
+/** Lines of output that usually name the failure, kept for the report. */
+const INTERESTING_LINE = /fail|error|✗|×|✖|not ok|assert/i;
+
+/**
+ * Bytes read from each end of a long log. A suite that prints megabytes is
+ * normal; the start and the end are where the runner says what happened.
+ */
+const LOG_WINDOW = 128 * 1024;
+
 export default {
   id: 'PROJECT_TESTS',
   title: "The project's own test suite",
@@ -63,6 +74,14 @@ export default {
     timeoutMs: 300000,
     /** Lines of failing output included in the report. */
     outputLines: 25,
+    /**
+     * When every changed path matches one of these, the suite is not run:
+     * prose cannot change what the tests test. Set to [] to always run it.
+     */
+    docsOnlyPaths: [
+      '**/*.md', '**/*.markdown', '**/*.rst', '**/*.adoc',
+      'LICENSE', 'LICENSE.*', 'LICENCE', 'LICENCE.*', 'COPYING', 'NOTICE',
+    ],
   },
 
   /**
@@ -97,40 +116,155 @@ export default {
       return { status: 'skip', message: `skipped by directive: ${directive.reason}`, findings: [] };
     }
 
-    const command = resolveCommand(ctx);
-    try {
-      execSync(command, {
-        cwd: ctx.root,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: options.timeoutMs,
-        env: { ...gitFreeEnv(), CI: process.env.CI ?? '1' },
-      });
-      return { status: 'pass', message: `\`${command}\` passed`, findings: [] };
-    } catch (error) {
-      const output = `${error.stdout ?? ''}${error.stderr ?? ''}`;
-      const interesting = output
-        .split('\n')
-        .filter((line) => /fail|error|✗|×|not ok|assert/i.test(line))
-        .slice(0, options.outputLines)
-        .map((line) => ({ file: null, line: null, excerpt: line.trim().slice(0, 160), detail: null }));
-
-      if (error.code === 'ETIMEDOUT') {
-        return {
-          status: 'fail',
-          message: `\`${command}\` did not finish within ${options.timeoutMs} ms. Raise gates.PROJECT_TESTS.timeoutMs or make the suite faster.`,
-          findings: [],
-        };
-      }
-
-      const message = BOOT_FAILURE.test(output)
-        ? `\`${command}\` never reached the tests: the runner failed to start. Fix the environment; do not skip the suite.`
-        : `\`${command}\` failed.`;
-
-      return { status: 'fail', message, findings: interesting };
+    if (isDocumentationOnly(ctx, options.docsOnlyPaths)) {
+      return {
+        status: 'skip',
+        message: 'documentation-only change, so the suite was not run '
+          + '(set gates.PROJECT_TESTS.docsOnlyPaths to [] to run it on every change)',
+        findings: [],
+      };
     }
+
+    if (ctx.judgedChangeIsCheckedOut === false) {
+      return {
+        status: 'skip',
+        message: `the suite runs on the files on disk, and they are not ${ctx.ref}. `
+          + `Check out ${ctx.ref} and run again to test it.`,
+        findings: [],
+      };
+    }
+
+    const command = resolveCommand(ctx);
+    const outcome = runCommand(command, ctx.root, options.timeoutMs);
+    if (outcome.error && outcome.error.code !== 'ETIMEDOUT') {
+      return {
+        status: 'fail',
+        message: `\`${command}\` could not be started (${outcome.error.code ?? outcome.error.message}).`,
+        findings: [],
+      };
+    }
+    if (!outcome.error && outcome.status === 0) {
+      return { status: 'pass', message: `\`${command}\` passed`, findings: [] };
+    }
+
+    const output = outcome.output;
+    const interesting = output
+      .split('\n')
+      .filter((line) => INTERESTING_LINE.test(line))
+      .slice(0, options.outputLines)
+      .map((line) => ({ file: null, line: null, excerpt: line.trim().slice(0, 160), detail: null }));
+    const where = outcome.logPath ? ` Full output: ${outcome.logPath}` : '';
+
+    if (outcome.error?.code === 'ETIMEDOUT') {
+      return {
+        status: 'fail',
+        message: `\`${command}\` did not finish within ${options.timeoutMs} ms and was stopped. `
+          + `Raise gates.PROJECT_TESTS.timeoutMs or make the suite faster.${where}`,
+        findings: interesting,
+      };
+    }
+
+    const ending = outcome.signal
+      ? `was killed by signal ${outcome.signal}`
+      : `exited with status ${outcome.status}`;
+    const message = BOOT_FAILURE.test(output)
+      ? `\`${command}\` ${ending} and never reached the tests: the runner failed to start. Fix the environment; do not skip the suite.`
+      : `\`${command}\` ${ending}.`;
+
+    return { status: 'fail', message: `${message}${where}`, findings: interesting };
   },
 };
+
+/**
+ * Whether a change touches nothing but documentation.
+ *
+ * Reads every changed path, including the ones the ignore list hides from the
+ * other gates: a lockfile is ignored for scanning, but a dependency update is
+ * exactly the kind of change a suite exists to catch.
+ *
+ * @param {object} ctx Gate context.
+ * @param {string[]} patterns Documentation globs.
+ * @returns {boolean} True when there is at least one path and all of them are documentation.
+ */
+function isDocumentationOnly(ctx, patterns) {
+  const paths = ctx.allChangedPaths ?? ctx.changedFiles.map((file) => file.path);
+  return paths.length > 0 && paths.every((filePath) => matchesAnyGlob(filePath, patterns));
+}
+
+/**
+ * Run the suite with its output going to a private log file.
+ *
+ * The log file, rather than an in-memory buffer, is deliberate: a large suite
+ * prints megabytes, and a buffer limit would turn a passing run into a failure
+ * that has nothing to do with the code. The file is removed when the run
+ * passes and kept when it does not, so the whole output is there to read.
+ *
+ * @param {string} command Shell command.
+ * @param {string} cwd Repository root.
+ * @param {number} timeoutMs Milliseconds before the run is stopped.
+ * @returns {{status: number|null, signal: string|null, error: Error|undefined, output: string, logPath: string|null}} Outcome.
+ */
+function runCommand(command, cwd, timeoutMs) {
+  let directory = null;
+  let logPath = null;
+  let result;
+  try {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-code-gates-tests-'));
+    logPath = path.join(directory, 'project-tests.log');
+    const fd = fs.openSync(logPath, 'wx', 0o600);
+    try {
+      result = spawnSync(command, {
+        cwd,
+        shell: true,
+        stdio: ['ignore', fd, fd],
+        timeout: timeoutMs,
+        env: { ...gitFreeEnv(), CI: process.env.CI ?? '1' },
+        windowsHide: true,
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    if (directory) fs.rmSync(directory, { recursive: true, force: true });
+    return { status: null, signal: null, error, output: '', logPath: null };
+  }
+
+  if (!result.error && result.status === 0) {
+    fs.rmSync(directory, { recursive: true, force: true });
+    return { status: 0, signal: null, error: undefined, output: '', logPath: null };
+  }
+  return {
+    status: result.status,
+    signal: result.signal,
+    error: result.error,
+    output: readLogExcerpt(logPath),
+    logPath,
+  };
+}
+
+/**
+ * Read a log, or its first and last windows when it is long.
+ *
+ * @param {string} logPath Log file.
+ * @returns {string} Log text.
+ */
+function readLogExcerpt(logPath) {
+  let fd;
+  try {
+    fd = fs.openSync(logPath, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (size <= 2 * LOG_WINDOW) return fs.readFileSync(fd, 'utf8');
+    const head = Buffer.alloc(LOG_WINDOW);
+    const tail = Buffer.alloc(LOG_WINDOW);
+    const first = head.subarray(0, fs.readSync(fd, head, 0, LOG_WINDOW, 0)).toString('utf8');
+    const last = tail.subarray(0, fs.readSync(fd, tail, 0, LOG_WINDOW, size - LOG_WINDOW)).toString('utf8');
+    return `${first.slice(0, first.lastIndexOf('\n'))}\n${last.slice(last.indexOf('\n') + 1)}`;
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 
 /**
  * Determine which command to run.

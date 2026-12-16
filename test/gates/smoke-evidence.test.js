@@ -126,3 +126,18 @@ test('accepts local evidence when the project says so', async () => {
   });
   assert.equal(result.status, 'pass');
 });
+
+test('names an evidence file it set aside because it describes another change', async () => {
+  const result = await runGate(gate, {
+    ...UI,
+    message: 'feat: order table',
+    ignoredEvidence: [{
+      source: '.gates-evidence/orders.md',
+      reason: 'it was stamped for a different change',
+      text: GOOD,
+    }],
+  });
+  assert.equal(result.status, 'fail');
+  assert.match(result.message, /\.gates-evidence\/orders\.md: it was stamped for a different change/);
+  assert.match(result.message, /npx agent-code-gates --fingerprint >> \.gates-evidence\/orders\.md/);
+});
