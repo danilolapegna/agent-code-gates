@@ -124,7 +124,8 @@ test('a test command can be configured, although its default is null', () => {
 });
 
 test('every configuration example in the README is accepted', () => {
-  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  // A Windows checkout may turn line endings into CRLF; the examples are the same either way.
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const blocks = [...readme.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1]);
   assert.ok(blocks.length >= 2, 'expected the README to show at least two configuration examples');
   for (const block of blocks) {
